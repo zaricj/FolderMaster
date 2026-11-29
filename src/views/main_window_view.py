@@ -1,396 +1,270 @@
 """
-MainWindow — presentation layer only.
+MainWindow - application shell (presentation only).
 
-Rules:
+Layout:  [ sidebar navigation | page header + stacked pages ]  + status bar
+
+Rules (unchanged from the original design):
     - No business logic; no imports from models/ or controllers/.
-    - All user interactions become Signals.
-    - Public slot methods allow the Controller to drive UI updates.
+    - User interactions become Signals; the controllers drive updates through public slots.
 """
+from __future__ import annotations
 
-from PySide6.QtCore import Qt, QSettings, Signal, Slot, QPoint
-from PySide6.QtGui import QFont, QCloseEvent, QShowEvent, QAction
+from collections.abc import Callable
+
+from PySide6.QtCore import QSettings, Qt, Signal, Slot
+from PySide6.QtGui import QCloseEvent, QColor, QGuiApplication, QIcon, QPainter, QPixmap, QShowEvent
 from PySide6.QtWidgets import (
+    QButtonGroup,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
     QMainWindow,
     QMessageBox,
-    QFileDialog,
-    QAbstractItemView,
-    QTableWidgetItem,
-    QMenu,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
 )
-from src.assets.ui.ui_FolderMaster import Ui_MainWindow
-from src.views.file_system_view import FileSystemView
+
+from src.views.pages.copy_page import CopyPage
+from src.views.pages.inventory_page import InventoryPage
+from src.views.pages.organizer_page import OrganizerPage
+
+
+def build_app_icon() -> QIcon:
+    """Draws the application icon (folder glyph on the accent colour) at several sizes."""
+    icon = QIcon()
+    for size in (16, 24, 32, 48, 64, 128, 256):
+        pm = QPixmap(size, size)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#0B5CD5"))
+        p.drawRoundedRect(0, 0, size, size, size * 0.22, size * 0.22)
+        p.setBrush(QColor("#FFFFFF"))
+        m = size * 0.2
+        w, h = size - 2 * m, size * 0.48
+        top = size * 0.30
+        p.drawRoundedRect(int(m), int(top - size * 0.07), int(w * 0.45), int(size * 0.14), size * 0.04, size * 0.04)
+        p.drawRoundedRect(int(m), int(top), int(w), int(h), size * 0.06, size * 0.06)
+        p.end()
+        icon.addPixmap(pm)
+    return icon
 
 
 class MainWindow(QMainWindow):
-    
-    # ------------------------------------------------------------------
-    # View Signals (Semantic User Intentions)
-    # ------------------------------------------------------------------
-    browse_folder_clicked = Signal(str)
-    go_back_clicked = Signal()
-    recent_folder_selected = Signal(str)
-    list_files_clicked = Signal(str, str)
-    display_rule_info_clicked = Signal(str, str)
-    save_rule_clicked = Signal(str, str, list)  # Source dir, opt. folder name, extensions list
-    add_to_list_clicked = Signal(str, str)  # Source dir, rule name
-    show_context_menu_requested = Signal(QPoint)
-    context_menu_action_clicked = Signal(str)
-    organize_clicked = Signal(str, list)
+    page_changed = Signal(int)
 
-    def __init__(self, app_name: str, org_name: str):
+    def __init__(self, app_name: str, org_name: str, version: str = "", default_workers: int = 8) -> None:
         super().__init__()
-        self._load_ui_manifest()
-        self._mount_sub_views()
-        self._connect_widget_events()
         self.settings = QSettings(org_name, app_name)
+        self._close_guard: Callable[[], bool] | None = None
+        self._state_restored = False
 
-    def _load_ui_manifest(self) -> None:
-        self.ui = Ui_MainWindow()
-        self.ui.setupUi(self)
+        self.setWindowTitle(app_name)
+        self.setWindowIcon(build_app_icon())
+        self.setMinimumSize(1100, 720)
 
-    def _mount_sub_views(self) -> None:
-        """Instantiates helper wrappers passing down the active layout reference."""
-        self.file_system_view = FileSystemView(self)
+        self.organizer_page = OrganizerPage()
+        self.copy_page = CopyPage(default_workers=default_workers)
+        self.inventory_page = InventoryPage()
+        self.pages = [self.organizer_page, self.copy_page, self.inventory_page]
 
-    def _connect_widget_events(self) -> None:
-        # Buttons
-        self.ui.button_browse_folder.clicked.connect(self.handle_browse_folder_button_clicked)
-        self.ui.button_back.setEnabled(False)  # Disable back button on startup
-        self.ui.button_back.clicked.connect(self.handle_go_back_button_clicked)
-        self.ui.button_list_files.clicked.connect(self.handle_list_files_button_clicked)
-        self.ui.button_rule_info.clicked.connect(self.handle_display_rule_info_button_clicked)
-        self.ui.button_save_rule.clicked.connect(self.handle_save_rule_button_clicked)
-        self.ui.button_add_to_list.clicked.connect(self.handle_add_to_list_button_clicked)
-        self.ui.button_sort.clicked.connect(self.handle_button_sort_clicked)
-        # Combobox
-        self.ui.combobox_recent_folders.activated.connect(self.handle_recent_folder_combobox_activated)
-        # Context Menu
-        self.ui.table_widget_batch_rules.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.ui.table_widget_batch_rules.customContextMenuRequested.connect(self.show_table_widget_context_menu)
+        self._build_ui(app_name, version)
 
-    # --------------------------------------------------------
-    # Window State Lifecycle
-    # --------------------------------------------------------
+    # ==================================================================================
+    # UI construction
+    # ==================================================================================
+    def _build_ui(self, app_name: str, version: str) -> None:
+        central = QWidget()
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(self._build_sidebar(app_name, version))
 
+        content = QWidget()
+        content.setObjectName("contentArea")
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(0)
+
+        header = QFrame()
+        header.setObjectName("pageHeader")
+        header_layout = QVBoxLayout(header)
+        header_layout.setContentsMargins(28, 18, 28, 16)
+        header_layout.setSpacing(2)
+        self.page_title = QLabel()
+        self.page_title.setObjectName("pageTitle")
+        self.page_subtitle = QLabel()
+        self.page_subtitle.setObjectName("pageSubtitle")
+        header_layout.addWidget(self.page_title)
+        header_layout.addWidget(self.page_subtitle)
+        content_layout.addWidget(header)
+
+        self.stack = QStackedWidget()
+        self.stack.setObjectName("pageStack")
+        for page in self.pages:
+            wrapper = QWidget()
+            lay = QVBoxLayout(wrapper)
+            lay.setContentsMargins(24, 20, 24, 20)
+            lay.addWidget(page)
+            self.stack.addWidget(wrapper)
+        content_layout.addWidget(self.stack, 1)
+        root.addWidget(content, 1)
+        self.setCentralWidget(central)
+
+        self.status_label = QLabel("Ready")
+        self.statusBar().addWidget(self.status_label, 1)
+        self.statusBar().setSizeGripEnabled(True)
+
+        self._nav_group.idClicked.connect(self.set_current_page)
+        self.set_current_page(0)
+
+    def _build_sidebar(self, app_name: str, version: str) -> QFrame:
+        sidebar = QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(230)
+        layout = QVBoxLayout(sidebar)
+        layout.setContentsMargins(0, 22, 0, 16)
+        layout.setSpacing(2)
+
+        brand = QHBoxLayout()
+        brand.setContentsMargins(18, 0, 18, 0)
+        brand.setSpacing(10)
+        logo = QLabel()
+        logo.setPixmap(build_app_icon().pixmap(34, 34))
+        logo.setStyleSheet("background: transparent;")
+        titles = QVBoxLayout()
+        titles.setSpacing(0)
+        title = QLabel(app_name)
+        title.setObjectName("brandTitle")
+        subtitle = QLabel("File operations suite")
+        subtitle.setObjectName("brandSubtitle")
+        titles.addWidget(title)
+        titles.addWidget(subtitle)
+        brand.addWidget(logo)
+        brand.addLayout(titles, 1)
+        layout.addLayout(brand)
+        layout.addSpacing(26)
+
+        section = QLabel("WORKSPACE")
+        section.setObjectName("sidebarSection")
+        layout.addWidget(section)
+        layout.addSpacing(6)
+
+        self._nav_group = QButtonGroup(self)
+        self._nav_group.setExclusive(True)
+        self.nav_buttons: list[QPushButton] = []
+        for i, (text, tip) in enumerate((
+            ("Organizer", "Sort files into folders by rules, category or date"),
+            ("Copy Toolkit", "Copy files from a folder or a list file"),
+            ("File Inventory", "Tabular listing of files and folders with export"),
+        )):
+            button = QPushButton(text)
+            button.setObjectName("navButton")
+            button.setCheckable(True)
+            button.setToolTip(tip)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setShortcut(f"Ctrl+{i + 1}")
+            self._nav_group.addButton(button, i)
+            self.nav_buttons.append(button)
+            layout.addWidget(button)
+
+        layout.addStretch(1)
+        footer = QLabel(f"Version {version}" if version else "")
+        footer.setObjectName("sidebarFooter")
+        footer.setContentsMargins(18, 0, 18, 0)
+        layout.addWidget(footer)
+        return sidebar
+
+    # ==================================================================================
+    # Public slots / API
+    # ==================================================================================
+    @Slot(int)
+    def set_current_page(self, index: int) -> None:
+        if not 0 <= index < len(self.pages):
+            return
+        self.stack.setCurrentIndex(index)
+        self.nav_buttons[index].setChecked(True)
+        page = self.pages[index]
+        self.page_title.setText(page.TITLE)
+        self.page_subtitle.setText(page.SUBTITLE)
+        self.page_changed.emit(index)
+
+    @Slot(str)
+    def show_status(self, message: str) -> None:
+        self.status_label.setText(message)
+
+    def set_close_guard(self, guard: Callable[[], bool]) -> None:
+        """``guard()`` is called on close; returning False keeps the window open."""
+        self._close_guard = guard
+
+    # -- message boxes (used by controllers) --------------------------------------------
+    @Slot(str, str)
+    def show_error(self, title: str, message: str) -> None:
+        QMessageBox.critical(self, title, message)
+
+    @Slot(str, str)
+    def show_warning(self, title: str, message: str) -> None:
+        QMessageBox.warning(self, title, message)
+
+    @Slot(str, str)
+    def show_info(self, title: str, message: str) -> None:
+        QMessageBox.information(self, title, message)
+
+    def confirm(self, title: str, message: str, ok_text: str = "Continue", cancel_text: str = "Cancel",
+                icon: QMessageBox.Icon = QMessageBox.Icon.Question) -> bool:
+        box = QMessageBox(icon, title, message, QMessageBox.StandardButton.NoButton, self)
+        ok = box.addButton(ok_text, QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton(cancel_text, QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(ok)
+        box.setEscapeButton(cancel)
+        box.exec()
+        return box.clickedButton() is ok
+
+    # ==================================================================================
+    # Window state lifecycle
+    # ==================================================================================
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
-        self._restore_window_state()
+        if not self._state_restored:  # showEvent also fires after minimise/restore
+            self._state_restored = True
+            self._restore_window_state()
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self._close_guard is not None and not self._close_guard():
+            event.ignore()
+            return
         self._save_window_state()
         super().closeEvent(event)
 
     def _save_window_state(self) -> None:
         self.settings.setValue("geometry", self.saveGeometry())
         self.settings.setValue("windowState", self.saveState())
+        self.settings.setValue("page", self.stack.currentIndex())
+        for page in self.pages:
+            page.save_settings(self.settings)
 
     def _restore_window_state(self) -> None:
         geometry = self.settings.value("geometry")
         if geometry:
             self.restoreGeometry(geometry)
-
         state = self.settings.value("windowState")
         if state:
             self.restoreState(state)
+        self._ensure_on_screen()
+        for page in self.pages:
+            page.restore_settings(self.settings)
+        self.set_current_page(self.settings.value("page", 0, type=int))
 
-        recent_folders = self.settings.value("recentFolders", [])
-        if recent_folders:
-            self.ui.combobox_recent_folders.addItems(recent_folders)
-
-    # ------------------------------------------------------------------
-    # Internal View Event Handlers (Gathers local UI state, then Emits)
-    # ------------------------------------------------------------------
-
-    # ------------------------------------
-    # Context Menu for QTableWidget
-    # ------------------------------------
-
-    @Slot(QPoint)
-    def show_table_widget_context_menu(self, position: QPoint) -> None:
-        """Constructs and displays the context menu locally in view space."""
-        menu = QMenu(self)
-
-        # Add actions to menu
-        menu.addAction("Remove Selected")
-        menu.addAction("Remove All")
-
-        # menu.exec() pauses execution and returns the specific QAction clicked
-        global_position = self.ui.table_widget_batch_rules.mapToGlobal(position)
-        selected_action = menu.exec(global_position)
-
-        # If the user clicked outside the menu, selected_action will be None
-        if selected_action:
-            # Emit the text string directly to the Controller ("Remove Selected" or "Remove All")
-            self.context_menu_action_clicked.emit(selected_action.text())
-
-    @Slot(int)
-    def update_table_widget_on_delete_selected(self, selected_row: int) -> None:
-        table = self.ui.table_widget_batch_rules
-        if selected_row != -1:
-            table.removeRow(selected_row)
-
-    @Slot()
-    def update_table_widget_on_delete_all(self) -> None:
-        table = self.ui.table_widget_batch_rules
-        if table.rowCount() > 0:
-            table.setRowCount(0)  # Wipes out all data rows safely
-
-    # ------------------------------------
-    # Organize button
-    # ------------------------------------
-
-    @Slot(str, int)
-    def update_on_organize_completed(self, rule_name: str, moved_count: int) -> None:
-        """Appends clear logs tracking exactly what row criteria swept up matching items."""
-        self.ui.text_edit_program_output.append(
-            f"» Rule '{rule_name}': Processed and moved {moved_count} file(s)."
-        )
-
-    @Slot()
-    def handle_button_sort_clicked(self) -> None:
-        """Gathers the entire table data batch and sends it out to the controller."""
-        source_dir = self.ui.line_edit_selected_folder.text()
-        table = self.ui.table_widget_batch_rules
-
-        if table.rowCount() == 0:
-            QMessageBox.warning(
-                self, "Empty Batch", "There are no rules in the batch list to organize."
-            )
+    def _ensure_on_screen(self) -> None:
+        """A monitor may have been disconnected since the geometry was saved."""
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is None:
             return
-
-        batch_data = []
-        for row in range(table.rowCount()):
-            rule_name = table.item(row, 0).text()
-            extensions = [
-                ext.strip()
-                for ext in table.item(row, 1).text().split(",")
-                if ext.strip()
-            ]
-            folder_name = table.item(row, 2).text()
-
-            batch_data.append(
-                {
-                    "rule_name": rule_name,
-                    "extensions": extensions,
-                    "folder": folder_name,
-                }
-            )
-
-        self.organize_clicked.emit(source_dir, batch_data)
-
-    # ------------------------------------
-    # Browse folder button
-    # ------------------------------------
-
-    @Slot(str)  # Browse button
-    def update_on_browse_folder_clicked(self, path: str) -> None:
-        self.ui.line_edit_selected_folder.setText(path)
-        self.file_system_view.update_displayed_folder(path)
-
-    @Slot()
-    def handle_browse_folder_button_clicked(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Select Source Folder")
-        if folder:
-            self.browse_folder_clicked.emit(folder)
-
-    # ------------------------------------
-    # List files button
-    # ------------------------------------
-
-    @Slot()
-    def handle_list_files_button_clicked(self) -> None:
-        rule_name = self.ui.combobox_rules.currentText()
-        source_dir = self.ui.line_edit_selected_folder.text()
-        self.list_files_clicked.emit(rule_name, source_dir)
-
-    # ------------------------------------
-    # Display rule info button
-    # ------------------------------------
-
-    @Slot()
-    def handle_display_rule_info_button_clicked(self) -> None:
-        rule_name = self.ui.combobox_rules.currentText()
-        source_dir = self.ui.line_edit_selected_folder.text()
-        self.display_rule_info_clicked.emit(rule_name, source_dir)
-
-    # ------------------------------------
-    # Save rule button
-    # ------------------------------------
-
-    @Slot()
-    def handle_save_rule_button_clicked(self) -> None:
-        rule_name: str = self.ui.line_edit_rule_name.text().strip()
-        opt_folder_name: str = self.ui.line_edit_opt_folder.text().strip()
-        # Split extensions by comma and strip extra whitespaces from each entry
-        extensions: list[str] = [
-            ext.strip()
-            for ext in self.ui.line_edit_extensions.text().split(",")
-            if ext.strip()
-        ]
-        self.save_rule_clicked.emit(rule_name, opt_folder_name, extensions)
-
-    # ------------------------------------
-    # Add to list button
-    # ------------------------------------
-
-    @Slot(int)
-    def remove_table_row_at(self, row_index: int) -> None:
-        self.ui.table_widget_batch_rules.removeRow(row_index)
-
-    @Slot()
-    def clear_all_table_rows(self) -> None:
-        self.ui.table_widget_batch_rules.setRowCount(0)
-
-    @Slot()
-    def handle_add_to_list_button_clicked(self) -> None:
-        source_dir = self.ui.line_edit_selected_folder.text()
-        rule_name = self.ui.combobox_rules.currentText()
-        self.add_to_list_clicked.emit(source_dir, rule_name)
-
-    @Slot(str, dict)
-    def update_list_widget(self, rule_name: str, rule_data: dict) -> None:
-        table = self.ui.table_widget_batch_rules
-        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-
-        # Extract the data for this specific rule
-        source_folder = self.ui.line_edit_selected_folder.text()
-        folder_name = rule_data.get("folder", "")
-        extensions = ", ".join(rule_data.get("extensions", []))
-        target_structure = (source_folder if folder_name == "" else f"{source_folder}/{folder_name}")
-        
-        # Prevent duplicate rows in the batch list
-        for row in range(table.rowCount()):
-            item_rule = table.item(row, 0)
-            item_target = table.item(row, 3)
-
-            if not item_rule or not item_target:
-                continue
-
-            if item_rule.text() == rule_name and item_target.text() == target_structure:
-                QMessageBox.warning(
-                    self,
-                    "Duplicate rule",
-                    f"The rule '{rule_name}' is already in your batch list.",
-                )
-                return
-
-        # Insert exactly ONE new row at the bottom of your table
-        row_idx = table.rowCount()
-        table.insertRow(row_idx)
-
-        # Populate the cells for this rule
-        table.setItem(row_idx, 0, QTableWidgetItem(rule_name))              # Column 0: Rule Name
-        table.setItem(row_idx, 1, QTableWidgetItem(extensions))             # Column 1: Extensions
-        table.setItem(row_idx, 2, QTableWidgetItem(folder_name))            # Column 2: Opt. Folder Name
-        table.setItem(row_idx, 3, QTableWidgetItem(str(target_structure)))  # Column 3: Target Structure
-
-        # Automatically fit column widths cleanly
-        table.resizeColumnsToContents()
-
-    # ------------------------------------
-    # Go back button
-    # ------------------------------------
-
-    @Slot()  # Go back button
-    def handle_go_back_button_clicked(self) -> None:
-        # Simply announce the intentional interaction to the Controller
-        self.go_back_clicked.emit()
-
-    @Slot(bool)  # Go back button update state
-    def set_back_button_enabled(self, enabled: bool) -> None:
-        """Public slot called by the controller to toggle button availability."""
-        self.ui.button_back.setEnabled(enabled)
-
-    # ------------------------------------
-    # Recent folders combobox
-    # ------------------------------------
-
-    @Slot(str, int)  # Recent folders combobox
-    def update_recent_folders_combobox(self, path: str, max_folders: int) -> None:
-        combobox = self.ui.combobox_recent_folders
-
-        # Extract clean list of current items
-        items = [combobox.itemText(i) for i in range(combobox.count())]
-
-        # If it already exists, remove it so we can re-insert it at the top
-        if path in items:
-            index = items.index(path)
-            combobox.removeItem(index)
-            items.remove(path)
-
-        # Enforce max folders constraint by popping old items
-        while len(items) >= max_folders:
-            combobox.removeItem(combobox.count() - 1)
-            items.pop()
-
-        # Insert newest path cleanly at the top (Index 0)
-        combobox.insertItem(0, path)
-        combobox.setCurrentIndex(0)
-        items.insert(0, path)
-
-        # Persist state and notify
-        self.settings.setValue("recentFolders", items)
-
-    @Slot(int)
-    def handle_recent_folder_combobox_activated(self, index: int) -> None:
-        """Fires only when the user manually clicks an item in the dropdown list."""
-        path = self.ui.combobox_recent_folders.itemText(index)
-        if path:
-            self.recent_folder_selected.emit(path)
-
-    # ------------------------------------
-    # Rules combobox load
-    # ------------------------------------
-
-    @Slot(dict)
-    def update_rules_combobox(self, rules_data: dict) -> None:
-        combobox = self.ui.combobox_rules
-        combobox.clear()
-        combobox.addItem("Select a rule...")
-
-        if not rules_data:
-            self.ui.text_edit_program_output.setText("No rules found to load")
-        else:
-            rules: list[str] = list(rules_data.keys())
-            combobox.addItems(rules)
-
-    # ------------------------------------
-    # Program Output updates
-    # ------------------------------------
-
-    @Slot(list)  # List files button update program output with files
-    def update_list_files_to_program_output(self, files_list: list[str]) -> None:
-
-        if not files_list:
-            self.ui.text_edit_program_output.setText(
-                "No matching files found for this rule."
-            )
-            return
-        formatted_text = "\n".join(f"• {filename}" for filename in files_list)
-
-        # Display it in your UI element
-        self.ui.text_edit_program_output.append(formatted_text)
-
-    @Slot(str)  # Program Output append
-    def update_append_to_program_output(self, message: str) -> None:
-        self.ui.text_edit_program_output.append(message)
-
-    @Slot(str)  # Program Output setText
-    def update_set_text_to_program_output(self, message: str) -> None:
-        self.ui.text_edit_program_output.setText(message)
-
-    # ------------------------------------
-    # QMessageBox slots
-    # ------------------------------------
-
-    @Slot(str, str)
-    def show_error_message_box(self, title: str, message: str) -> None:
-        QMessageBox.critical(self, title, message)
-
-    @Slot(str, str)
-    def show_warning_message_box(self, title: str, message: str) -> None:
-        QMessageBox.warning(self, title, message)
-
-    @Slot(str, str)
-    def show_info_message_box(self, title: str, message: str) -> None:
-        QMessageBox.information(self, title, message)
+        available = screen.availableGeometry()
+        frame = self.frameGeometry()
+        if not available.intersects(frame):
+            self.resize(min(self.width(), available.width()), min(self.height(), available.height()))
+            self.move(available.center() - self.rect().center())

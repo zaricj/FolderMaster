@@ -1,49 +1,53 @@
 """
 Application entry point.
 
-Constructs the Model, View, and Controller in the correct order,
+Constructs the Model, View, and Controllers in the correct order, applies the theme,
 then starts the Qt event loop.
 """
 
 import sys
 from pathlib import Path
+
+from PySide6.QtCore import QSettings
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication
 
 from src.controllers.main_controller import MainController
-from src.models.app_model import AppModel
+from src.core.copy_toolkit import DEFAULT_WORKERS
+from src.models.organizer_model import OrganizerModel
 from src.views.main_window_view import MainWindow
 
+APP_NAME = "FolderMaster"
+ORG_NAME = "Jovan"
+APP_VERSION = "2.0.0"
 
-def main() -> None:
+ROOT_DIR = Path(__file__).resolve().parent / "src"
+STYLES_DIR = ROOT_DIR / "assets" / "styles"
+RULES_FILE = ROOT_DIR / "rules" / "rules.json"
 
-    # Constants
-    ROOT_DIR = Path(__file__).parent
-    ASSETS_DIR = ROOT_DIR / "assets"
-    STYLES_DIR = ASSETS_DIR / "styles"
-    RULES_DIR = ROOT_DIR / "rules"
 
-    # App specific variables
-    app_name: str = "FolderMaster"
-    org_name: str = "Jovan"
-    
+def load_stylesheet(app: QApplication, path: Path) -> None:
+    if path.is_file():
+        app.setStyleSheet(path.read_text(encoding="utf-8"))
+
+
+def main() -> int:
     app = QApplication(sys.argv)
-    app.setApplicationName(app_name)
-    app.setOrganizationName(org_name)
+    app.setApplicationName(APP_NAME)
+    app.setOrganizationName(ORG_NAME)
+    app.setApplicationVersion(APP_VERSION)
+    app.setStyle("Fusion")  # consistent base for the stylesheet on every platform
+    app.setFont(QFont("Segoe UI", 10))
+    load_stylesheet(app, STYLES_DIR / "default.qss")
 
-    # Establish Global Layout Theme Skin Configurations
-    #default_style = STYLES_DIR / "default.qss"
-
-    #if default_style.is_file and default_style.exists():
-    #    with open(default_style, "r", encoding="utf-8") as stream:
-    #        app.setStyleSheet(stream.read())
-
-    model = AppModel()
-    view = MainWindow(app_name, org_name)
-    controller = MainController(view, model)
+    settings = QSettings(ORG_NAME, APP_NAME)
+    model = OrganizerModel(settings, RULES_FILE)
+    view = MainWindow(APP_NAME, ORG_NAME, APP_VERSION, default_workers=DEFAULT_WORKERS)
+    controller = MainController(view, model)  # noqa: F841 - keeps the controllers alive
 
     view.show()
-    sys.exit(app.exec())
+    return app.exec()
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
