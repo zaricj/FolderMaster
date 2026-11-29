@@ -1,17 +1,65 @@
 # Folder Master
 
-This program is used to help organize files in a specified folder based on the filetypes which can be selected from a ComboBox.
+A PySide6 desktop suite for everyday file operations: organise folders, copy files in bulk,
+and produce file inventories that can be exported to CSV or Excel.
 
 ## Features
-- List files based on the selected filetype via the List Files button.
-- Move and sort files to a specified destination path via the Move Files button.
-- Optional sort and move files based on the optional organization option by category.
+
+### Organizer
+
+- Sort the files of a folder into sub-folders by **custom rules** (extension lists, saved in
+  `src/rules/rules.json`), by **file category** (Images, Documents, Archives, …) or by **modified date**.
+- **Preview** shows every planned move before anything changes.
+- Conflict policy: keep both (rename), skip, or overwrite.
+- **Undo last run** moves the files back and removes the folders it emptied.
+- Folder tree with back navigation and recent folders.
+
+### Copy Toolkit
+
+GUI for `src/core/copy_toolkit.py`, a fast multithreaded copier.
+
+- Copy from a **folder** (include/exclude globs, optional recursion) or from a **list file**
+  (txt, csv/tsv with column index or header name, json).
+- Flat or structure-preserving layout; update/overwrite/skip/rename for existing files.
+- Dry run, retries for transient errors, optional report file, per-file result table.
+- Still usable from the command line: `python tools/copy_toolkit.py --help`.
+
+### File Inventory
+
+- Scan a folder (local or network share) into a sortable table: name, extension, size, line
+  count, created/modified dates, plus optional folder rows with total size and file count.
+- **Summary by type** tab and KPI tiles.
+
+### Every table
+
+- Instant search across all columns, click a header to sort, and copy rows with Ctrl+C (they paste cleanly into Excel).
+- Right-click to open a file or show it in Explorer.
+- **Export** to Excel (formatted table) or CSV (semicolon or comma, UTF-8 with BOM).
+
+All long-running work (scanning, moving, copying, exporting) runs on background threads with
+progress reporting and cancellation, so the window stays responsive.
 
 ## Installation
-Tested on Python 3.13+
 
-Install the needed python packages:
-`pip install -r requirements.txt`
+Requires Python 3.13+.
+
+```shell
+uv sync          # or: pip install -r requirements.txt
+uv run main.py   # or: python main.py
+```
+
+## Project layout
+
+```text
+main.py                    entry point (theme, MVC wiring)
+src/core/                  Qt-free logic: organizer, copy_toolkit, inventory, exporter
+src/workers/task_worker.py QThread worker-object runner (progress, cancel, clean shutdown)
+src/models/                OrganizerModel (state), DataFrameModel (table model)
+src/controllers/           one controller per page + export controller
+src/views/                 main window shell, pages and reusable widgets (no business logic)
+src/assets/styles/         default.qss – all visual styling
+tools/                     standalone copy_toolkit CLI and the original fileinventory app
+```
 
 ## Screenshots of the GUI
 
