@@ -8,7 +8,7 @@ then starts the Qt event loop.
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, QStandardPaths
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication
 
@@ -23,7 +23,17 @@ APP_VERSION = "2.0.0"
 
 ROOT_DIR = Path(__file__).resolve().parent / "src"
 STYLES_DIR = ROOT_DIR / "assets" / "styles"
-RULES_FILE = ROOT_DIR / "rules" / "rules.json"
+DEFAULT_RULES_FILE = ROOT_DIR / "rules" / "rules.json"  # shipped with the app, read-only
+
+
+def user_rules_file() -> Path:
+    """Writable rules file in the per-user app-data folder.
+
+    Windows: %APPDATA%/Jovan/FolderMaster, macOS: ~/Library/Application Support/Jovan/FolderMaster,
+    Linux: ~/.local/share/Jovan/FolderMaster. Must be called after the app/org names are set.
+    """
+    data_dir = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
+    return Path(data_dir) / "rules.json"
 
 
 def load_stylesheet(app: QApplication, path: Path) -> None:
@@ -41,7 +51,7 @@ def main() -> int:
     load_stylesheet(app, STYLES_DIR / "default.qss")
 
     settings = QSettings(ORG_NAME, APP_NAME)
-    model = OrganizerModel(settings, RULES_FILE)
+    model = OrganizerModel(settings, user_rules_file(), DEFAULT_RULES_FILE)
     view = MainWindow(APP_NAME, ORG_NAME, APP_VERSION, default_workers=DEFAULT_WORKERS)
     controller = MainController(view, model)  # noqa: F841 - keeps the controllers alive
 

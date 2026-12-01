@@ -24,10 +24,12 @@ class OrganizerModel(QObject):
 
     MAX_RECENT_FOLDERS = 10
 
-    def __init__(self, settings: QSettings, rules_file: str | Path = DEFAULT_RULES_FILE, parent: QObject | None = None) -> None:
+    def __init__(self, settings: QSettings, rules_file: str | Path = DEFAULT_RULES_FILE,
+                 default_rules_file: str | Path | None = DEFAULT_RULES_FILE,
+                 parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._settings = settings
-        self.rule_handler = RuleConfigHandler(rules_file)
+        self.rule_handler = RuleConfigHandler(rules_file, default_rules_file)
         self.source_folder = ""
         self._history: list[str] = []
         self._undo_log: list[MoveRecord] = []

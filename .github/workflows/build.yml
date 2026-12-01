@@ -1,0 +1,39 @@
+# Builds FolderMaster with Nuitka on Windows, macOS and Linux.
+# Nuitka can't cross-compile, so each OS builds on its own runner.
+name: Build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Install Linux build tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y patchelf ccache
+
+      - name: Install dependencies
+        run: uv sync --dev
+
+      - name: Build
+        run: uv run build.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FolderMaster-${{ runner.os }}
+          path: |
+            dist/*/FolderMaster*
+            dist/*/*.app
+          if-no-files-found: error

@@ -7,23 +7,38 @@ DEFAULT_RULES_FILE = Path(__file__).resolve().parents[1] / "rules" / "rules.json
 
 
 class RuleConfigHandler:
-    """Loads and persists organisation rules: {name: {"extensions": [...], "folder": str}}."""
+    """Loads and persists organisation rules: {name: {"extensions": [...], "folder": str}}.
 
-    def __init__(self, config_file: str | Path = DEFAULT_RULES_FILE):
+    ``config_file`` is the user's writable rules file. When it doesn't exist yet (first run),
+    rules are seeded from ``defaults_file`` (the read-only rules.json shipped with the app),
+    and the first save writes them to ``config_file``. Saves never touch ``defaults_file``.
+    """
+
+    def __init__(self, config_file: str | Path = DEFAULT_RULES_FILE,
+                 defaults_file: str | Path | None = DEFAULT_RULES_FILE):
         self.config_file = Path(config_file)
+        self.defaults_file = Path(defaults_file) if defaults_file else None
         self.data = self.load_config()
 
     def load_config(self) -> dict[str, dict]:
-        if self.config_file.exists():
-            try:
-                with open(self.config_file, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                # A valid but empty JSON file ({}) falls back to the default configuration
-                if isinstance(data, dict) and data:
-                    return data
-            except (OSError, json.JSONDecodeError):
-                print(f"Warning: {self.config_file} is corrupted or invalid. Using default configuration.")
+        for path in (self.config_file, self.defaults_file):
+            if path is None or not path.exists():
+                continue
+            data = self._read(path)
+            if data is not None:
+                return data
         return self.get_default_config()
+
+    @staticmethod
+    def _read(path: Path) -> dict[str, dict] | None:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            print(f"Warning: {path} is corrupted or invalid. Ignoring it.")
+            return None
+        # A valid but empty JSON file ({}) falls through to the next source
+        return data if isinstance(data, dict) and data else None
 
     def get_default_config(self) -> dict[str, dict]:
         return {"Default": {"extensions": [".*"], "folder": ""}}
