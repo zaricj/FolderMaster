@@ -272,7 +272,7 @@ class TaskBar(QFrame):
     def set_progress(self, done: int, total: int) -> None:
         if total <= 0:
             self.bar.setRange(0, 0)
-            self.percent.setText(f"{done:,}" if done else "")
+            self.percent.setText(f"{done:,} items" if done else "")
             return
         self.bar.setRange(0, total)
         self.bar.setValue(min(done, total))

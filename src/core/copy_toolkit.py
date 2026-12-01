@@ -249,21 +249,51 @@ def _parse_csv(text: str, column: int | str, delimiter: str | None, skip_header:
 
 
 def _parse_json(text: str, column: int | str) -> Iterator[str]:
+    """Supported shapes: ["a", "b"], [{"Name": "a"}, ...], [["Name", ...], ["a", ...]] (first row
+    is the header when ``column`` is a name) and {"files": [...]} (first list value is used)."""
     data = json.loads(text)
     if isinstance(data, dict):  # e.g. {"files": [...]} -> use the first list found
-        data = next((v for v in data.values() if isinstance(v, list)), [])
-    for item in data:
+        data = next((v for v in data.values() if isinstance(v, list)), None)
+        if data is None:
+            raise ValueError("The JSON object contains no list of entries.")
+    if not isinstance(data, list):
+        raise ValueError("The JSON list file must contain a list of entries (or an object holding one).")
+
+    named = isinstance(column, str) and not column.strip().isdigit()
+    key = column.strip() if named else ""
+    index = 0 if named else int(column)
+    header_index: int | None = None  # for lists of rows addressed by a header name
+
+    for pos, item in enumerate(data):
         if isinstance(item, str):
             yield item
         elif isinstance(item, dict):
-            if isinstance(column, str) and not column.isdigit():
-                value = item.get(column)
+            if named:
+                value = item.get(key)
+                if value is None:  # tolerate different capitalisation of the key
+                    value = next((v for k, v in item.items() if str(k).lower() == key.lower()), None)
             else:
-                value = next(iter(item.values()), None)
+                values = list(item.values())
+                value = values[index] if index < len(values) else None
             if value is not None:
                 yield str(value)
-        elif isinstance(item, (list, tuple)) and len(item) > int(column):
-            yield str(item[int(column)])
+        elif isinstance(item, (list, tuple)):
+            if named:
+                if header_index is None:
+                    if pos != 0:
+                        continue  # header must be the first row
+                    header = [str(h).strip().lower() for h in item]
+                    if key.lower() not in header:
+                        raise ValueError(f"Column {column!r} not found in the JSON header row: {header}")
+                    header_index = header.index(key.lower())
+                    continue  # the header row itself is not an entry
+                i = header_index
+            else:
+                i = index
+            if i < len(item) and item[i] is not None:
+                yield str(item[i])
+        elif isinstance(item, (int, float)) and not isinstance(item, bool):
+            yield str(item)  # e.g. numeric profile IDs
 
 
 def _clean_entry(entry: str) -> str:
@@ -303,6 +333,8 @@ def _scan_folder(
                 try:
                     if _matches(entry.name, excludes):
                         continue
+                    if entry.is_junction():
+                        continue  # Windows junction: may point at an ancestor -> endless recursion
                     if entry.is_dir(follow_symlinks=False):
                         if recursive:
                             stack.append((Path(entry.path), rel / entry.name))
@@ -399,6 +431,11 @@ def _plan(sources: Iterable[_Source], dest: Path, opts: CopyOptions, result: Cop
 
         dst = dest / (src.rel if opts.layout == "preserve" else src.path.name)
         dst_key = os.path.normcase(str(dst))
+        if opts.on_conflict == "overwrite" and os.path.normcase(os.path.abspath(dst)) == os.path.normcase(os.path.abspath(src.path)):
+            # Copying a file onto itself (destination == source folder). On Windows copy2 uses
+            # CopyFile2, which fails with a sharing violation instead of SameFileError.
+            result.failed.append((str(src.path), "source and destination are the same file"))
+            continue
         if opts.on_conflict == "rename":
             if dst_key in reserved or dst.exists():
                 dst = _unique_name(dst, reserved)
@@ -436,6 +473,8 @@ def _copy_one(task: _Task, opts: CopyOptions) -> tuple[str, _Task, str | None]:
             return _COPIED, task, None
         except FileNotFoundError as e:  # source vanished or destination folder missing
             return _FAILED, task, str(e)
+        except shutil.SameFileError:  # destination is the source itself - retrying can't help
+            return _FAILED, task, "source and destination are the same file"
         except OSError as e:
             error = e
             if attempt < opts.retries and not opts.cancelled:

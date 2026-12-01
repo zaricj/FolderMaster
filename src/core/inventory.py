@@ -118,12 +118,17 @@ def scan_inventory(opts: InventoryOptions, ctx: TaskContext | None = None) -> pd
             for entry in it:
                 scanned += 1
                 if scanned % 500 == 0:
-                    ctx.progress(0, 0)
+                    ctx.progress(scanned, 0)  # total unknown while walking: busy bar + item count
                     ctx.raise_if_cancelled()
                 try:
                     if excludes and _matches(entry.name, excludes):
                         continue
                     if not opts.include_hidden and _is_hidden(entry):
+                        continue
+                    if entry.is_junction():
+                        # Windows junctions report is_dir(follow_symlinks=False) == True; following
+                        # them can loop forever (a junction pointing at an ancestor). Treated like
+                        # symlinks, which are skipped as well.
                         continue
                     st = entry.stat(follow_symlinks=False)
                     if entry.is_dir(follow_symlinks=False):

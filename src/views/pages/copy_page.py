@@ -241,6 +241,7 @@ class CopyPage(QWidget):
         self.dry_run_button.clicked.connect(lambda: self.run_requested.emit(self.collect_config(dry_run=True)))
         self.start_button.clicked.connect(lambda: self.run_requested.emit(self.collect_config(dry_run=False)))
         self.task_bar.cancel_clicked.connect(self.cancel_requested)
+        self.delimiter_edit.textChanged.connect(lambda _t: set_invalid(self.delimiter_edit, False))
 
     @Slot(str)
     def _on_mode_changed(self, key: str) -> None:
@@ -290,6 +291,7 @@ class CopyPage(QWidget):
             "list_file": self.list_file.line_edit,
             "list_source": self.list_source.line_edit,
             "destination": self.destination.line_edit,
+            "delimiter": self.delimiter_edit,
         }.get(field)
         if widget is not None:
             set_invalid(widget, True)

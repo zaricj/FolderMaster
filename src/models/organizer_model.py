@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QSettings, Signal
 
-from src.core.organizer import MoveRecord
+from src.core.organizer import MoveRecord, discard_backups
 from src.core.rule_config_handler import DEFAULT_RULES_FILE, RuleConfigHandler
 
 
@@ -92,8 +92,19 @@ class OrganizerModel(QObject):
     def undo_log(self) -> list[MoveRecord]:
         return list(self._undo_log)
 
-    def set_undo_log(self, records: list[MoveRecord]) -> None:
-        self._undo_log = [r for r in records if r.status == "moved"]
+    def set_undo_log(self, records: list[MoveRecord], discard_dropped: bool = True) -> None:
+        """Replace the undo log.
+
+        With ``discard_dropped`` the backups of overwritten files belonging to records that are
+        dropped are deleted - once a move can't be undone any more, its backup has no purpose.
+        Pass False after an undo: those records were processed, and a backup that couldn't be
+        restored must stay on disk.
+        """
+        new_log = [r for r in records if r.status == "moved"]
+        if discard_dropped:
+            kept_backups = {r.backup for r in new_log if r.backup}
+            discard_backups(r for r in self._undo_log if r.backup and r.backup not in kept_backups)
+        self._undo_log = new_log
         self.undo_available_changed.emit(bool(self._undo_log))
 
     def clear_undo_log(self) -> None:

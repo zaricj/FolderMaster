@@ -1,6 +1,8 @@
 """Composition root for the controllers; owns application-wide concerns (close/shutdown)."""
 from __future__ import annotations
 
+import time
+
 from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -13,6 +15,8 @@ from src.views.main_window_view import MainWindow
 
 
 class MainController(QObject):
+    SHUTDOWN_TIMEOUT_S = 30  # total time to wait for all background tasks when closing
+
     def __init__(self, view: MainWindow, model: OrganizerModel, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.view = view
@@ -42,6 +46,24 @@ class MainController(QObject):
             return False
         self.view.show_status("Stopping background tasks…")
         QApplication.processEvents()
-        for runner in self._runners():
-            runner.shutdown()
+        runners = self._runners()
+        for runner in runners:  # cancel everything first so all tasks wind down in parallel
+            runner.cancel()
+        deadline = time.monotonic() + self.SHUTDOWN_TIMEOUT_S
+        still_running = [
+            r.task_name for r in runners
+            if not r.shutdown(max(0, int((deadline - time.monotonic()) * 1000)))
+        ]
+        if still_running:
+            # Closing now would destroy a QThread that is still running and crash the app.
+            self.view.show_status("Waiting for background tasks to stop…")
+            self.view.show_warning(
+                "Still stopping",
+                f"Still finishing: {', '.join(still_running)}.\n\nA large file may still be in transfer. "
+                "The task has been cancelled - please close the window again in a moment.",
+            )
+            return False
+        # The undo log only lives in memory: once the app closes the last run can't be undone,
+        # so the backups of files it overwrote are no longer needed.
+        self.organizer.model.clear_undo_log()
         return True

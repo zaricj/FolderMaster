@@ -57,13 +57,23 @@ class RuleConfigHandler:
 
     def add_custom_rule(self, name: str, extensions: list[str], folder: str = "") -> None:
         """Adds or updates a rule."""
+        previous = dict(self.data)
         self.data[name] = {"extensions": extensions, "folder": folder}
-        self.save_config()
+        try:
+            self.save_config()
+        except BaseException:
+            self.data = previous  # keep memory in sync with what is actually on disk
+            raise
 
     def get_custom_rule(self, name: str) -> dict:
         return self.data.get(name, {})
 
     def remove_custom_rule(self, name: str) -> None:
         if name in self.data:
+            previous = dict(self.data)
             del self.data[name]
-            self.save_config()
+            try:
+                self.save_config()
+            except BaseException:
+                self.data = previous
+                raise

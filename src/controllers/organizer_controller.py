@@ -123,6 +123,10 @@ class OrganizerController(QObject):
         if any(c in folder for c in '<>:"|?*'):
             self.window.show_warning("Invalid folder name", 'The folder name must not contain any of  < > : " | ? *')
             return
+        folder_error = organizer.validate_rule_folder(folder)
+        if folder_error:
+            self.window.show_warning("Invalid folder name", folder_error)
+            return
         exists = self.model.has_rule(name)
         if exists and not self.window.confirm("Overwrite rule", f"A rule named '{name}' already exists. Overwrite it?", "Overwrite"):
             return
@@ -190,10 +194,13 @@ class OrganizerController(QObject):
         if not self._validate(config):
             return
         strategy = {"rules": "the rules in the batch", "category": "file category", "date": "modification date"}[config["strategy"]]
+        undo_note = "You can undo this run afterwards with \"Undo last run\"."
+        if config["conflict"] == "overwrite":
+            undo_note += ("\n\nFiles that get overwritten are kept in a hidden backup folder until the run can no "
+                          "longer be undone (next run or closing the app) - then they are deleted for good.")
         if not self.window.confirm(
             "Organise files",
-            f"Move the files in\n{config['source']}\ninto sub-folders by {strategy}?\n\n"
-            "You can undo this run afterwards with \"Undo last run\".",
+            f"Move the files in\n{config['source']}\ninto sub-folders by {strategy}?\n\n{undo_note}",
             "Organise",
         ):
             return
@@ -229,9 +236,12 @@ class OrganizerController(QObject):
             self.page.task_bar.finish(f"Organised{cancelled}: {summary}", not cancelled)
             self.window.show_status(f"Organise finished – {summary}")
         elif name == "undo":
-            self.model.clear_undo_log()
-            self.page.task_bar.finish(f"Undo finished: {summary}")
-            self.window.show_status(f"Undo finished – {summary}")
+            # Keep what could not be restored (failed / cancelled) so the user can retry the undo.
+            remaining = organizer.remaining_after_undo(records)
+            self.model.set_undo_log(remaining, discard_dropped=False)
+            more = f" – {len(remaining)} file(s) can still be undone" if remaining else ""
+            self.page.task_bar.finish(f"Undo finished: {summary}{more}", not remaining)
+            self.window.show_status(f"Undo finished – {summary}{more}")
         # refresh the tree (QFileSystemModel watches the folder, this just re-roots it)
         if self.model.source_folder:
             self.page.set_source_folder(self.model.source_folder)

@@ -10,8 +10,11 @@ and produce file inventories that can be exported to CSV or Excel.
 - Sort the files of a folder into sub-folders by **custom rules** (extension lists, saved in
   `src/rules/rules.json`), by **file category** (Images, Documents, Archives, …) or by **modified date**.
 - **Preview** shows every planned move before anything changes.
-- Conflict policy: keep both (rename), skip, or overwrite.
-- **Undo last run** moves the files back and removes the folders it emptied.
+- Conflict policy: keep both (rename), skip, or overwrite. Overwritten files are kept in a hidden
+  `.foldermaster-overwritten` folder until the run can no longer be undone (next run or closing the app).
+- **Undo last run** moves the files back, restores overwritten files and removes the folders the run
+  created (folders you already had are never removed). Files that could not be restored stay in the
+  undo log, so the undo can be retried.
 - Folder tree with back navigation and recent folders.
 
 ### Copy Toolkit

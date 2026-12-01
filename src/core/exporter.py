@@ -33,13 +33,20 @@ def export_to_excel(data: pd.DataFrame, save_as_path: str, sheet_name: str = _SH
     output_path.parent.mkdir(parents=True, exist_ok=True)
     sheet_name = re.sub(r"[\[\]:*?/\\]", "_", sheet_name)[:31] or _SHEET_NAME
 
+    # Remember the original dtypes: the number format depends on them (see below)
+    original_dtypes = list(data.dtypes)
+
     # Nullable integer columns (Int64) with <NA> are converted to float/object for xlsxwriter
     frame = data.copy()
-    for col in frame.columns:
-        if pd.api.types.is_extension_array_dtype(frame[col].dtype) and pd.api.types.is_integer_dtype(frame[col].dtype):
-            frame[col] = frame[col].astype("float64")
+    for idx, dtype in enumerate(original_dtypes):
+        if pd.api.types.is_extension_array_dtype(dtype) and pd.api.types.is_integer_dtype(dtype):
+            frame.isetitem(idx, frame.iloc[:, idx].astype("float64"))
 
-    with pd.ExcelWriter(output_path, engine="xlsxwriter", datetime_format="yyyy-mm-dd hh:mm:ss") as writer:
+    # File names are data, never formulas or links: "=1+1.txt" must not become a formula and a
+    # URL-like name must not become a hyperlink.
+    engine_kwargs = {"options": {"strings_to_formulas": False, "strings_to_urls": False}}
+    with pd.ExcelWriter(output_path, engine="xlsxwriter", datetime_format="yyyy-mm-dd hh:mm:ss",
+                        engine_kwargs=engine_kwargs) as writer:
         frame.to_excel(writer, sheet_name=sheet_name, index=False)
         worksheet = writer.sheets[sheet_name]
         workbook = writer.book
@@ -59,14 +66,21 @@ def export_to_excel(data: pd.DataFrame, save_as_path: str, sheet_name: str = _SH
         worksheet.freeze_panes(1, 0)
 
         int_fmt = workbook.add_format({"num_format": "#,##0"})
+        float_fmt = workbook.add_format({"num_format": "#,##0.00"})
         for idx, col in enumerate(frame.columns):
-            series = frame[col]
+            series = frame.iloc[:, idx]
+            dtype = original_dtypes[idx]
             # pandas 3 keeps missing values as NaN even after astype(str): measure explicitly
             sample = [len(str(v)) for v in series.head(2000).tolist() if not pd.isna(v)]
             width = max([len(str(col))] + sample) + 2
-            if pd.api.types.is_datetime64_any_dtype(series.dtype):
+            if pd.api.types.is_datetime64_any_dtype(dtype):
                 width = max(width, 20)
-            cell_format = int_fmt if pd.api.types.is_numeric_dtype(series.dtype) and not pd.api.types.is_bool_dtype(series.dtype) else None
+            if pd.api.types.is_bool_dtype(dtype) or not pd.api.types.is_numeric_dtype(dtype):
+                cell_format = None
+            elif pd.api.types.is_integer_dtype(dtype):
+                cell_format = int_fmt  # judged on the original dtype: Int64 was converted to float above
+            else:
+                cell_format = float_fmt  # e.g. "Share %" - an integer format would hide the decimals
             worksheet.set_column(idx, idx, min(max(width, 8), 80), cell_format)
 
     return str(output_path)

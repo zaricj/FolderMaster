@@ -101,6 +101,9 @@ class CopyController(QObject):
                 return fail("list_file", "List file not found", f"The list file does not exist:\n{cfg['list_file']}")
             if cfg["list_source"] and not Path(cfg["list_source"]).is_dir():
                 return fail("list_source", "Folder not found", f"The folder does not exist:\n{cfg['list_source']}")
+            if cfg["delimiter"] is not None and len(cfg["delimiter"]) != 1:
+                return fail("delimiter", "Invalid delimiter",
+                            "The CSV delimiter must be a single character (use \\t for tab), or empty to auto-detect.")
 
         dest = cfg["destination"]
         if not dest:
