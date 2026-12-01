@@ -21,18 +21,48 @@ from src.core.copy_toolkit import format_size
 
 ModelIndex = QModelIndex | QPersistentModelIndex
 
-# Status words used by the organizer / copy results -> (foreground, background)
-STATUS_COLORS: dict[str, tuple[str, str]] = {
-    "moved": ("#0B6B3A", "#E3F5EA"),
-    "copied": ("#0B6B3A", "#E3F5EA"),
-    "restored": ("#0B6B3A", "#E3F5EA"),
-    "planned": ("#174EA6", "#E6EEFB"),
-    "skipped": ("#6B5900", "#FFF6D6"),
-    "duplicate": ("#6B5900", "#FFF6D6"),
-    "cancelled": ("#5F6368", "#EEF0F3"),
-    "failed": ("#A50E0E", "#FCE8E8"),
-    "missing": ("#A50E0E", "#FCE8E8"),
+# Status words used by the organizer / copy results -> tone
+STATUS_TONES: dict[str, str] = {
+    "moved": "success",
+    "copied": "success",
+    "restored": "success",
+    "planned": "info",
+    "skipped": "warning",
+    "duplicate": "warning",
+    "cancelled": "neutral",
+    "failed": "error",
+    "missing": "error",
 }
+# tone -> (foreground, background), per theme
+TONE_COLORS: dict[str, dict[str, tuple[str, str]]] = {
+    "light": {
+        "success": ("#0B6B3A", "#E3F5EA"),
+        "info": ("#174EA6", "#E6EEFB"),
+        "warning": ("#6B5900", "#FFF6D6"),
+        "neutral": ("#5F6368", "#EEF0F3"),
+        "error": ("#A50E0E", "#FCE8E8"),
+    },
+    "dark": {
+        "success": ("#6FD49A", "#15352A"),
+        "info": ("#8AB4FF", "#1A2C4D"),
+        "warning": ("#E8C964", "#3A3014"),
+        "neutral": ("#A9B1BD", "#2A2F38"),
+        "error": ("#FF8F8F", "#3D1C20"),
+    },
+}
+_status_colors: dict[str, tuple[QColor, QColor]] = {}
+
+
+def set_status_theme(theme: str) -> None:
+    """Selects the status cell colours for "light" or "dark". Views must repaint afterwards."""
+    tones = TONE_COLORS.get(theme, TONE_COLORS["light"])
+    _status_colors.clear()
+    for status, tone in STATUS_TONES.items():
+        fg, bg = tones[tone]
+        _status_colors[status] = (QColor(fg), QColor(bg))
+
+
+set_status_theme("light")
 SIZE_COLUMNS = {"Size", "Size (Bytes)", "Average size", "Largest"}
 STATUS_COLUMN = "Status"
 
@@ -115,9 +145,9 @@ class DataFrameModel(QAbstractTableModel):
                 return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             return int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         if role in (Qt.ItemDataRole.ForegroundRole, Qt.ItemDataRole.BackgroundRole) and self._kinds[col] == "status":
-            colors = STATUS_COLORS.get(str(value).lower())
+            colors = _status_colors.get(str(value).lower())
             if colors:
-                return QColor(colors[0] if role == Qt.ItemDataRole.ForegroundRole else colors[1])
+                return colors[0] if role == Qt.ItemDataRole.ForegroundRole else colors[1]
         if role == Qt.ItemDataRole.UserRole:
             return value
         return None

@@ -10,28 +10,46 @@ from src.controllers.copy_controller import CopyController
 from src.controllers.export_controller import ExportController
 from src.controllers.inventory_controller import InventoryController
 from src.controllers.organizer_controller import OrganizerController
+from src.models.dataframe_model import set_status_theme
 from src.models.organizer_model import OrganizerModel
 from src.views.main_window_view import MainWindow
+from src.views.theme import ThemeManager
 
 
 class MainController(QObject):
     SHUTDOWN_TIMEOUT_S = 30  # total time to wait for all background tasks when closing
 
-    def __init__(self, view: MainWindow, model: OrganizerModel, parent: QObject | None = None) -> None:
+    def __init__(self, view: MainWindow, model: OrganizerModel, theme: ThemeManager,
+                 parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.view = view
+        self.theme = theme
         self.organizer = OrganizerController(view, model, self)
         self.copy = CopyController(view, self)
         self.inventory = InventoryController(view, self)
         self.exporter = ExportController(view, self)
-        for panel in (
+        self.tables = (
             view.organizer_page.results_table,
             view.copy_page.results_table,
             view.inventory_page.files_table,
             view.inventory_page.summary_table,
-        ):
+        )
+        for panel in self.tables:
             self.exporter.attach(panel)
         view.set_close_guard(self._can_close)
+
+        # appearance
+        set_status_theme(theme.effective)
+        view.set_theme_mode(theme.mode)
+        view.theme_mode_requested.connect(theme.set_mode)
+        view.theme_toggle_requested.connect(theme.toggle)
+        theme.theme_changed.connect(self._on_theme_changed)
+
+    def _on_theme_changed(self, effective: str) -> None:
+        set_status_theme(effective)
+        self.view.set_theme_mode(self.theme.mode)
+        for panel in self.tables:
+            panel.table.viewport().update()
 
     def _runners(self):
         return [c.runner for c in (self.organizer, self.copy, self.inventory, self.exporter)]

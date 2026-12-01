@@ -68,6 +68,7 @@ class DataTablePanel(QWidget):
             action = export_menu.addAction(label)
             action.triggered.connect(lambda _checked=False, k=key: self._choose_export_path(k))
         self.export_button.setMenu(export_menu)
+        self.export_button.setProperty("hasMenu", True)
 
         toolbar.addWidget(self.search, 1)
         toolbar.addWidget(self.count_label)

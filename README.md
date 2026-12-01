@@ -35,6 +35,7 @@ GUI for `src/core/copy_toolkit.py`, a fast multithreaded copier.
 
 ### Every table
 
+- Light, dark or automatic (follows the OS) theme, switchable from the sidebar or with Ctrl+Shift+L.
 - Instant search across all columns, click a header to sort, and copy rows with Ctrl+C (they paste cleanly into Excel).
 - Right-click to open a file or show it in Explorer.
 - **Export** to Excel (formatted table) or CSV (semicolon or comma, UTF-8 with BOM).
@@ -60,7 +61,8 @@ src/workers/task_worker.py QThread worker-object runner (progress, cancel, clean
 src/models/                OrganizerModel (state), DataFrameModel (table model)
 src/controllers/           one controller per page + export controller
 src/views/                 main window shell, pages and reusable widgets (no business logic)
-src/assets/styles/         default.qss – all visual styling
+src/views/theme.py         light/dark palettes and the ThemeManager
+src/assets/styles/         default.qss – all visual styling (@token template filled per theme)
 tools/                     standalone copy_toolkit CLI and the original fileinventory app
 ```
 

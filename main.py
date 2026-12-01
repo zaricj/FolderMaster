@@ -16,6 +16,7 @@ from src.controllers.main_controller import MainController
 from src.core.copy_toolkit import DEFAULT_WORKERS
 from src.models.organizer_model import OrganizerModel
 from src.views.main_window_view import MainWindow
+from src.views.theme import ThemeManager
 
 APP_NAME = "FolderMaster"
 ORG_NAME = "Jovan"
@@ -36,11 +37,6 @@ def user_rules_file() -> Path:
     return Path(data_dir) / "rules.json"
 
 
-def load_stylesheet(app: QApplication, path: Path) -> None:
-    if path.is_file():
-        app.setStyleSheet(path.read_text(encoding="utf-8"))
-
-
 def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
@@ -48,12 +44,13 @@ def main() -> int:
     app.setApplicationVersion(APP_VERSION)
     app.setStyle("Fusion")  # consistent base for the stylesheet on every platform
     app.setFont(QFont("Segoe UI", 10))
-    load_stylesheet(app, STYLES_DIR / "default.qss")
 
     settings = QSettings(ORG_NAME, APP_NAME)
+    theme = ThemeManager(app, STYLES_DIR / "default.qss", settings)
+    theme.apply()  # before any window exists, so nothing flashes in the wrong theme
     model = OrganizerModel(settings, user_rules_file(), DEFAULT_RULES_FILE)
     view = MainWindow(APP_NAME, ORG_NAME, APP_VERSION, default_workers=DEFAULT_WORKERS)
-    controller = MainController(view, model)  # noqa: F841 - keeps the controllers alive
+    controller = MainController(view, model, theme)  # noqa: F841 - keeps the controllers alive
 
     view.show()
     return app.exec()

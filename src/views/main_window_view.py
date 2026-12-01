@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from PySide6.QtCore import QSettings, Qt, Signal, Slot
-from PySide6.QtGui import QCloseEvent, QColor, QGuiApplication, QIcon, QPainter, QPixmap, QShowEvent
+from PySide6.QtGui import QCloseEvent, QColor, QGuiApplication, QIcon, QKeySequence, QPainter, QPixmap, QShortcut, QShowEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
@@ -53,8 +53,17 @@ def build_app_icon() -> QIcon:
     return icon
 
 
+THEME_OPTIONS = (
+    ("light", "Light", "Light theme"),
+    ("dark", "Dark", "Dark theme"),
+    ("system", "Auto", "Follow the operating system's light/dark setting"),
+)
+
+
 class MainWindow(QMainWindow):
     page_changed = Signal(int)
+    theme_mode_requested = Signal(str)  # "light" / "dark" / "system"
+    theme_toggle_requested = Signal()
 
     def __init__(self, app_name: str, org_name: str, version: str = "", default_workers: int = 8) -> None:
         super().__init__()
@@ -119,6 +128,9 @@ class MainWindow(QMainWindow):
         self.statusBar().setSizeGripEnabled(True)
 
         self._nav_group.idClicked.connect(self.set_current_page)
+        self._theme_group.idClicked.connect(lambda i: self.theme_mode_requested.emit(THEME_OPTIONS[i][0]))
+        toggle = QShortcut(QKeySequence("Ctrl+Shift+L"), self)
+        toggle.activated.connect(self.theme_toggle_requested)
         self.set_current_page(0)
 
     def _build_sidebar(self, app_name: str, version: str) -> QFrame:
@@ -164,7 +176,7 @@ class MainWindow(QMainWindow):
             button = QPushButton(text)
             button.setObjectName("navButton")
             button.setCheckable(True)
-            button.setToolTip(tip)
+            button.setToolTip(f"{tip}  (Ctrl+{i + 1})")
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setShortcut(f"Ctrl+{i + 1}")
             self._nav_group.addButton(button, i)
@@ -172,11 +184,44 @@ class MainWindow(QMainWindow):
             layout.addWidget(button)
 
         layout.addStretch(1)
+        layout.addWidget(self._build_theme_switch())
+        layout.addSpacing(14)
         footer = QLabel(f"Version {version}" if version else "")
         footer.setObjectName("sidebarFooter")
         footer.setContentsMargins(18, 0, 18, 0)
         layout.addWidget(footer)
         return sidebar
+
+    def _build_theme_switch(self) -> QWidget:
+        holder = QWidget()
+        outer = QVBoxLayout(holder)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(8)
+        section = QLabel("APPEARANCE")
+        section.setObjectName("sidebarSection")
+        outer.addWidget(section)
+
+        frame = QFrame()
+        frame.setObjectName("themeSwitch")
+        row = QHBoxLayout(frame)
+        row.setContentsMargins(3, 3, 3, 3)
+        row.setSpacing(2)
+        self._theme_group = QButtonGroup(self)
+        self._theme_group.setExclusive(True)
+        for i, (_key, text, tip) in enumerate(THEME_OPTIONS):
+            button = QPushButton(text)
+            button.setObjectName("themeOption")
+            button.setCheckable(True)
+            button.setToolTip(tip + ("  (Ctrl+Shift+L toggles light/dark)" if i < 2 else ""))
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            self._theme_group.addButton(button, i)
+            row.addWidget(button, 1)
+        wrap = QHBoxLayout()
+        wrap.setContentsMargins(16, 0, 16, 0)
+        wrap.addWidget(frame)
+        outer.addLayout(wrap)
+        return holder
 
     # ==================================================================================
     # Public slots / API
@@ -191,6 +236,13 @@ class MainWindow(QMainWindow):
         self.page_title.setText(page.TITLE)
         self.page_subtitle.setText(page.SUBTITLE)
         self.page_changed.emit(index)
+
+    @Slot(str)
+    def set_theme_mode(self, mode: str) -> None:
+        """Reflects the active theme mode in the sidebar switch (does not emit)."""
+        for i, (key, _text, _tip) in enumerate(THEME_OPTIONS):
+            if key == mode:
+                self._theme_group.button(i).setChecked(True)
 
     @Slot(str)
     def show_status(self, message: str) -> None:
