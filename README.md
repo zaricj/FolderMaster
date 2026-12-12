@@ -1,7 +1,13 @@
-# Folder Master
+<p align="center">
+  <img src="src\assets\icons\sizes\icon_128.png" width="128" alt="FolderMaster icon">
+</p>
 
-A PySide6 desktop suite for everyday file operations: organise folders, copy files in bulk,
-and produce file inventories that can be exported to CSV or Excel.
+<h1 align="center">Folder Master </h1>
+
+<p align="center">A PySide6 desktop suite for everyday file operations: organize folders, copy files in bulk,
+and produce file inventories that can be exported to CSV or Excel.</p>
+
+---
 
 ## Features
 
@@ -45,7 +51,7 @@ progress reporting and cancellation, so the window stays responsive.
 
 ## Installation
 
-Requires Python 3.13+.
+Requires Python 3.14+.
 
 ```shell
 uv sync          # or: pip install -r requirements.txt
@@ -68,4 +74,6 @@ tools/                     standalone copy_toolkit CLI and the original fileinve
 
 ## Screenshots of the GUI
 
-![FolderMaster](docs/images/FolderMasterDemov2.png)
+![FolderMaster Organizer Tab](docs/images/FolderMaster_organizer_tab.png)
+![FolderMaster Copy Toolkit Tab](docs/images/FolderMaster_copy-toolkit_tab.png)
+![FolderMaster File Inventory Tab](docs/images/FolderMaster_file-inventory_tab.png)
